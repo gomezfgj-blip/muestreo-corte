@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1F2A44">
+<title>Muestreo de Corte</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icono-192.png">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 17px/1.35 Calibri, system-ui, sans-serif; background: #f2f2f2; color: #1d1d1d; }
+  header { background: #1F2A44; color: #fff; padding: 10px 14px; display: flex; justify-content: space-between; gap: 10px; position: sticky; top: 0; z-index: 2; }
+  header button { min-height: 0; background: none; border: 0; color: #fff; font: inherit; padding: 0; text-align: left; }
+  main { padding: 12px; max-width: 560px; margin: 0 auto; }
+  h2 { font-size: 20px; margin: 14px 0 8px; }
+  label { display: block; margin: 8px 0; font-weight: 600; }
+  input, select, textarea { display: block; width: 100%; font: inherit; font-weight: 400; padding: 12px; border: 1px solid #999; border-radius: 8px; background: #fff; }
+  button { min-height: 56px; font: inherit; font-weight: 700; border-radius: 10px; border: 1px solid #1F2A44; background: #fff; color: #1F2A44; padding: 8px 12px; cursor: pointer; }
+  button.ancho { width: 100%; margin-top: 8px; }
+  button.principal { background: #1F2A44; color: #fff; }
+  button:disabled { opacity: .4; cursor: default; }
+  .dos { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .fila { width: 100%; margin-top: 8px; text-align: left; font-weight: 400; }
+  .fila small { display: block; color: #555; }
+  .casillas { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .casillas button { min-height: 72px; border-color: #999; }
+  .casillas button.tol { background: #c9ced6; border-color: #1F2A44; }
+  .casillas span { display: block; font-size: 15px; font-weight: 400; }
+  .casillas b { font-size: 26px; }
+  .defectos { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .defectos button { font-weight: 400; }
+  .defectos button.hay { background: #fde2c8; border-color: #c45f00; font-weight: 700; }
+  .aviso { padding: 10px 12px; border-radius: 8px; background: #fff3c4; margin: 8px 0; font-weight: 700; }
+  .medir { font-size: 22px; font-weight: 700; background: #fff; border-radius: 8px; padding: 10px; text-align: center; }
+  .verde { background: #1e7d32; color: #fff; }
+  .amarillo { background: #ffd23f; color: #1d1d1d; }
+  .rojo { background: #c00000; color: #fff; }
+  .etiqueta { border-radius: 6px; padding: 2px 8px; font-weight: 700; }
+  .grande { font-size: 22px; text-align: center; padding: 16px; }
+</style>
+</head>
+<body>
+<header><button data-accion="inicio" id="titulo">Muestreo de Corte</button><span id="estado"></span></header>
+<main id="vista"></main>
+
+<script src="logica.js"></script>
+<script src="datos.js"></script>
+<script>
+// Dirección /exec del Apps Script (se llena al instalar).
+const URL_HOJA = 'https://script.google.com/macros/s/AKfycbz9x3hrdpRqE3-EKYhGgXPwQpeatJamWSuYU5AJeWmZ4va3MLwBhwI__-qFh9638OUxbA/exec';
+const L = Logica;
+const LOCAL = new URLSearchParams(location.search).has('local');
+
+const $ = s => document.querySelector(s);
+const vista = $('#vista');
+const h = t => String(t == null ? '' : t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const hoy = () => new Date().toLocaleDateString('en-CA');
+
+let datos, opActual = null, caja = null, formaAntes = null, aviso = '', confirmarFin = false, reloj = null;
+
+function pintarEstado() {
+  const n = datos.pendientes();
+  const u = datos.usuario();
+  $('#estado').textContent = (u ? u.nombre + ' · ' + u.turno : '') + (n ? ' · ' + n + ' por enviar' : '') +
+    (datos.errorHoja() ? ' · LA HOJA DIO UN ERROR' : '');
+}
+function mandarLuego() {
+  pintarEstado();
+  clearTimeout(reloj);
+  reloj = setTimeout(mandar, 1500);
+}
+async function mandar() {
+  const habia = datos.pendientes();
+  await datos.enviar();
+  pintarEstado();
+  if (habia && opActual) await ponerAlDia(opActual);
+}
+// Trae lo que hayan capturado otros teléfonos sin estorbar lo que se está contando.
+async function ponerAlDia(num) {
+  if (!await datos.refrescar(num) || opActual !== num) return;
+  if (caja) {
+    const guardada = datos.cajas(num).find(c => c.id === caja.id);
+    if (guardada && guardada.estado !== caja.estado) return verCaja(guardada);
+    if (guardada) caja = guardada;
+    pintarVivo();
+  } else if ($('#opVista')) {
+    const y = window.scrollY;
+    verOP(num);
+    window.scrollTo(0, y);
+  }
+}
+
+function pantalla(html) {
+  vista.innerHTML = (aviso ? '<div class="aviso">' + h(aviso) + '</div>' : '') + html;
+  aviso = '';
+  pintarEstado();
+  window.scrollTo(0, 0);
+}
+
+// ---------- entrada y lista ----------
+function inicio() {
+  opActual = caja = null;
+  if (!datos.usuario()) return entrada();
+  const filas = datos.misOps().map(o => `<button class="fila" data-accion="ver" data-op="${h(o.op)}">
+      <b>OP ${h(o.op)}</b> ${o.estado === 'terminada' ? '(terminada, falta enviar)' : ''}
+      <small>${h(o.producto || o.item)} · ${datos.cajas(o.op).length} cajas</small></button>`).join('');
+  pantalla(`<h2>Mis OP abiertas</h2>${filas || '<p>No tienes OP abiertas.</p>'}
+    <h2>Abrir OP</h2>
+    <label>Número de OP<input id="num" autocomplete="off"></label>
+    <button class="ancho principal" data-accion="abrir">Abrir OP</button>
+    <button class="ancho" data-accion="cambiar">Cambiar inspectora o turno</button>`);
+}
+function entrada() {
+  const u = datos.usuario() || { nombre: '', turno: 'Día' };
+  pantalla(`<h2>¿Quién inspecciona?</h2>
+    <label>Nombre<input id="nombre" value="${h(u.nombre)}"></label>
+    <label>Turno<select id="turno">${['Día', 'Noche'].map(t => `<option ${t === u.turno ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+    <button class="ancho principal" data-accion="entrar">Entrar</button>`);
+}
+
+// ---------- datos de la OP ----------
+function formaOP(num, op) {
+  opActual = caja = null;
+  formaAntes = op;
+  const o = op || { fecha: hoy(), item: '', producto: '', largo: '', ancho: '', etiqueta: '' };
+  const ancho = op && op.ancho === null ? 'N/A' : o.ancho;
+  pantalla(`<h2>${op ? 'Corregir' : 'Abrir'} OP ${h(num)}</h2>
+    <label>Fecha<input id="fecha" type="date" value="${h(o.fecha)}"></label>
+    <label>Ítem<input id="item" value="${h(o.item)}" autocomplete="off"></label>
+    <label>Producto<input id="producto" value="${h(o.producto)}"></label>
+    <label>Largo de malla (pulgadas)<input id="largo" inputmode="decimal" value="${h(o.largo)}"></label>
+    <label>Ancho de malla (pulgadas o N/A)<input id="ancho" value="${h(ancho)}"></label>
+    <label>Ancho de etiqueta (pulgadas)<input id="etiqueta" inputmode="decimal" value="${h(o.etiqueta || '')}"></label>
+    <div id="errores"></div>
+    <button class="ancho principal" data-accion="guardarOp" data-op="${h(num)}">${op ? 'Guardar cambios' : 'Empezar'}</button>
+    <button class="ancho" data-accion="${op ? 'ver' : 'inicio'}" data-op="${h(num)}">Cancelar</button>`);
+}
+async function guardarFormaOP(num) {
+  const textoAncho = $('#ancho').value.trim();
+  const sinAncho = /^n\s*\/?\s*a$/i.test(textoAncho);
+  const antes = formaAntes;
+  const op = {
+    op: antes ? antes.op : num, fecha: $('#fecha').value, item: $('#item').value.trim(), producto: $('#producto').value.trim(),
+    largo: L.leerNumero($('#largo').value), ancho: sinAncho ? null : L.leerNumero(textoAncho) || 0,
+    etiqueta: sinAncho ? null : L.leerNumero($('#etiqueta').value), estado: antes ? antes.estado : 'abierta'
+  };
+  const errores = L.validarOP(op);
+  if (errores.length) { $('#errores').innerHTML = errores.map(x => `<div class="aviso">${h(x)}</div>`).join(''); return; }
+  let cambios = [];
+  if (antes) {
+    // Sólo se manda lo que ella cambió en la forma.
+    const campos = {};
+    Object.keys(op).filter(c => op[c] !== antes[c]).forEach(c => { campos[c] = op[c]; });
+    const r = await datos.corregirOp(num, campos);
+    if (r.estado !== 'ok') { $('#errores').innerHTML = '<div class="aviso">Necesito señal para corregir las medidas.</div>'; return; }
+    cambios = r.cambios;
+  } else datos.guardarOp(op);
+  if (cambios.length) aviso = 'Cambió el resultado de: ' + cambios.map(c => 'caja ' + c.numero + (c.cumple ? ' (ahora sí cumple)' : ' (ya no cumple)')).join(', ');
+  mandarLuego();
+  verOP(op.op);
+}
+
+// ---------- OP ----------
+const marca = (nombre, m) => m && m.total ? `<span class="etiqueta ${m.color}">${nombre} ${m.pct}%</span>` : '';
+function verOP(num) {
+  opActual = num; caja = null;
+  const o = datos.op(num);
+  const terminada = o.estado === 'terminada';
+  const filas = datos.cajas(num).map(c => {
+    const r = L.resultadoCaja(o, c);
+    return `<button class="fila" data-accion="verCaja" data-id="${h(c.id)}">
+      <b>Caja ${h(c.numero)}${c.revision > 1 ? ' · revisión ' + h(c.revision) : ''}</b> — ${c.estado.toUpperCase()}
+      <small>${h(c.inspectora)} · ${h(c.turno)} ${marca('Largo', r.largo)} ${marca('Ancho', r.ancho)}</small></button>`;
+  }).join('');
+  pantalla(`<h2 id="opVista">OP ${h(o.op)}${terminada ? ' · TERMINADA' : ''}</h2>
+    <p>${h(o.item)} ${h(o.producto)}<br>Largo ${h(o.largo)}" · Ancho ${o.ancho === null ? 'N/A' : h(o.ancho) + '" · Etiqueta ' + h(o.etiqueta) + '"'}</p>
+    ${terminada ? '' : '<button class="ancho principal" data-accion="nueva">+ Nueva caja o bolsa</button>'}
+    ${filas}
+    <h2>Esta OP</h2>
+    ${terminada
+      ? '<button class="ancho" data-accion="reabrir">Reabrir OP</button>'
+      : `<button class="ancho" data-accion="corregirOp">Corregir medidas</button>
+         <button class="ancho" data-accion="cerrarTurno">Cerrar mi turno</button>
+         <button class="ancho" data-accion="terminar">${confirmarFin ? 'Toca otra vez para TERMINAR la OP' : 'Terminar OP'}</button>`}
+    <button class="ancho" data-accion="inicio">Volver a mis OP</button>`);
+}
+
+// ---------- caja ----------
+function verCaja(c) {
+  caja = c; opActual = c.op;
+  const fijo = caja.estado !== 'en proceso' ? 'disabled' : '';
+  const campo = (id, texto, valor, modo) => `<label>${texto}<input id="${id}" data-campo="${id}" ${modo ? 'inputmode="' + modo + '"' : ''} value="${h(valor == null ? '' : valor)}" ${fijo}></label>`;
+  pantalla(`<h2>OP ${h(c.op)} · Caja ${h(c.numero)}${c.revision > 1 ? ' · revisión ' + h(c.revision) : ''}</h2>
+    <div class="dos">${campo('numero', 'No. de caja', c.numero, 'numeric')}${campo('maquina', 'Máquina', c.maquina)}</div>
+    ${campo('operador', 'Operador', c.operador)}
+    <div class="dos">${campo('factor', 'Factor (kg de 100 pz)', c.factor, 'decimal')}${campo('peso', 'Peso (kg)', c.peso, 'decimal')}</div>
+    <div id="vivo"></div>
+    <label>Observaciones<textarea data-campo="observaciones" rows="2" ${fijo}>${h(c.observaciones)}</textarea></label>
+    <button class="ancho" data-accion="ver" data-op="${h(c.op)}">Volver a la OP</button>`);
+  pintarVivo();
+}
+function pintarVivo() {
+  const o = datos.op(opActual);
+  const r = L.resultadoCaja(o, caja);
+  const abierta = caja.estado === 'en proceso';
+  const seccion = (titulo, grupo, casillas, m, rango) => `<h2>${titulo}</h2>
+    <div>${r.aMedir === null ? '' : 'Llevas <b>' + m.total + '</b> de ' + r.aMedir} ${marca('En medida', m)}</div>
+    <div class="casillas">${L.casillasConSobrantes(casillas, caja[grupo], rango).map(c => `<button class="${c.enTolerancia ? 'tol' : ''}" data-accion="contar" data-grupo="${grupo}" data-clave="${c.clave}" ${abierta ? '' : 'disabled'}>
+      <span>${h(c.texto)}</span><b>${caja[grupo][c.clave] || 0}</b></button>`).join('')}</div>`;
+  let final = '';
+  if (abierta) {
+    final = `${r.motivo ? '<p>' + h(r.motivo) + '</p>' : ''}
+      <div class="dos"><button class="verde" data-accion="liberar" ${r.puedeLiberar ? '' : 'disabled'}>Liberar</button>
+      <button class="rojo" data-accion="retener">Retener</button></div>`;
+  } else {
+    final = `<div class="grande ${caja.estado === 'liberada' ? 'verde' : 'amarillo'}"><b>${caja.estado === 'liberada' ? '✔ CAJA LIBERADA' : '⚠ CAJA RETENIDA · etiqueta amarilla'}</b></div>
+      <button class="ancho" data-accion="corregirCaja">Corregir esta captura</button>
+      ${caja.estado === 'retenida' ? '<button class="ancho" data-accion="revisar">Revisar de nuevo (después de depurar)</button>' : ''}`;
+  }
+  const malas = [r.largo, r.ancho].some(m => m && m.total && m.color !== 'verde');
+  $('#vivo').innerHTML = `
+    ${datos.numeroRepetido(opActual, caja.numero, caja.id) ? '<div class="aviso">Ya hay otra caja con ese número en esta OP.</div>' : ''}
+    <div class="medir">${r.aMedir === null ? 'Escribe factor y peso' : r.piezas.toLocaleString('es-MX') + ' pz en la caja · MIDE ' + r.aMedir + ' PIEZAS'}</div>
+    ${seccion('Largo', 'largo', L.casillasLargo(o.largo), r.largo, L.rangoLargo(o.largo))}
+    ${o.ancho === null ? '' : seccion('Ancho planchado', 'ancho', L.casillasAncho(o.ancho, o.etiqueta), r.ancho, L.rangoAncho(o.ancho, o.etiqueta))}
+    ${abierta ? `<button class="ancho" data-accion="deshacer" ${(caja.toques || []).length ? '' : 'disabled'}>↶ Deshacer último toque</button>` : ''}
+    <h2>Defectos (piezas)</h2>
+    <div class="defectos">${L.DEFECTOS.map(d => `<button class="${caja.defectos[d.clave] ? 'hay' : ''}" data-accion="contar" data-grupo="defectos" data-clave="${d.clave}" ${abierta ? '' : 'disabled'}>${h(d.texto)} ${caja.defectos[d.clave] || ''}</button>`).join('')}</div>
+    <h2>Resultado</h2>
+    <p>${marca('Largo', r.largo)} ${marca('Ancho', r.ancho)}</p>
+    ${abierta && r.aMedir !== null && malas ? '<div class="aviso">No está en verde: la caja se retiene.</div>' : ''}
+    ${final}`;
+}
+function grabarCaja() { datos.guardarCaja(caja); mandarLuego(); }
+
+// ---------- acciones ----------
+const acciones = {
+  inicio,
+  entrar() {
+    const nombre = $('#nombre').value.trim();
+    if (!nombre) return;
+    datos.ponerUsuario({ nombre, turno: $('#turno').value });
+    inicio();
+  },
+  cambiar: entrada,
+  async abrir(b) {
+    const num = $('#num').value.trim().toUpperCase();
+    if (!num) return;
+    b.disabled = true; b.textContent = 'Buscando…';
+    const r = await datos.abrirOp(num);
+    if (r === 'cargada') return verOP(num);
+    if (r === 'nueva') return formaOP(num);
+    aviso = r === 'error' ? 'La hoja de Google dio un error. Avisa a tu supervisor.'
+      : 'Sin señal: no puedo revisar la OP ' + num + '. Acércate donde haya señal.';
+    inicio();
+  },
+  async ver(b) {
+    confirmarFin = false;
+    verOP(b.dataset.op);
+    await ponerAlDia(b.dataset.op);
+  },
+  guardarOp: b => guardarFormaOP(b.dataset.op),
+  corregirOp: () => formaOP(opActual, datos.op(opActual)),
+  nueva: () => verCaja(datos.nuevaCaja(opActual)),
+  verCaja: b => verCaja(datos.cajas(opActual).find(c => c.id === b.dataset.id)),
+  contar(b) {
+    const { grupo, clave } = b.dataset;
+    L.contar(caja, grupo, clave);
+    if (navigator.vibrate) navigator.vibrate(15);
+    grabarCaja(); pintarVivo();
+  },
+  deshacer() {
+    L.deshacer(caja);
+    grabarCaja(); pintarVivo();
+  },
+  liberar() { decidir('liberada'); },
+  retener() { decidir('retenida'); },
+  corregirCaja() { caja.estado = 'en proceso'; grabarCaja(); verCaja(caja); },
+  revisar() { verCaja(datos.nuevaRevision(caja.id)); },
+  async cerrarTurno(b) {
+    const num = opActual;
+    b.disabled = true; b.textContent = 'Enviando…';
+    if (await datos.cerrarTurno(num)) {
+      aviso = 'Listo: la OP ' + num + ' quedó abierta para la siguiente inspectora.';
+      alSalir();
+    } else {
+      aviso = 'No se pudo enviar (¿sin señal?). La OP sigue en tu lista.';
+      verOP(num);
+    }
+  },
+  async terminar() {
+    const num = opActual;
+    if (!confirmarFin) { confirmarFin = true; return verOP(num); }
+    confirmarFin = false;
+    const r = await datos.terminarOp(num);
+    if (r === 'sin señal') { aviso = 'Necesito señal para terminar la OP.'; return verOP(num); }
+    aviso = r === 'ok' ? 'OP ' + num + ' terminada.' : 'La OP quedó terminada; se enviará cuando haya señal.';
+    alSalir();
+  },
+  async reabrir() {
+    const num = opActual;
+    if (await datos.reabrirOp(num) !== 'ok') aviso = 'Necesito señal para reabrir la OP.';
+    mandarLuego(); verOP(num);
+  }
+};
+// Al quedarse sin OP se vuelve a preguntar quién sigue, para no firmar con el nombre de otra.
+function alSalir() { return datos.misOps().length ? inicio() : entrada(); }
+function decidir(estado) {
+  caja.estado = estado;
+  grabarCaja(); verCaja(caja);
+  $('#vivo .grande').scrollIntoView({ block: 'center' });
+}
+
+document.addEventListener('click', ev => {
+  const b = ev.target.closest('[data-accion]');
+  if (b && !b.disabled) acciones[b.dataset.accion](b);
+});
+document.addEventListener('input', ev => {
+  const campo = ev.target.dataset.campo;
+  if (!campo || !caja) return;
+  const v = ev.target.value;
+  if (campo === 'factor' || campo === 'peso') caja[campo] = L.leerNumero(v);
+  else if (campo === 'numero') { const n = parseInt(v, 10); if (n > 0) caja.numero = n; }
+  else caja[campo] = v;
+  grabarCaja(); pintarVivo();
+});
+// Al escribir el ítem de una OP nueva, traer las medidas que ya se usaron.
+document.addEventListener('change', async ev => {
+  if (ev.target.id !== 'item' || !ev.target.value.trim()) return;
+  const m = await datos.medidasDeItem(ev.target.value);
+  if (!m || !$('#largo')) return;
+  const poner = (id, valor) => { const c = $('#' + id); if (!c.value && valor != null) c.value = valor; };
+  poner('producto', m.producto); poner('largo', m.largo);
+  poner('ancho', m.ancho === null ? 'N/A' : m.ancho); poner('etiqueta', m.etiqueta);
+});
+
+// ---------- arranque ----------
+async function arrancar() {
+  let pedir = (u, o) => URL_HOJA ? fetch(u, o) : Promise.reject(new Error('sin hoja'));
+  let url = URL_HOJA || 'https://sin-hoja/exec';
+  let almacen = localStorage;
+  if (LOCAL) ({ pedir, url, almacen } = await vistaLocal());
+  datos = Datos.crearDatos({ almacen, pedir, url });
+  if (!URL_HOJA && !LOCAL) aviso = 'Falta conectar la hoja de Google.';
+  inicio();
+  mandar();
+  addEventListener('online', mandar);
+  setInterval(() => { if (datos.pendientes()) mandar(); }, 30000);
+  if ('serviceWorker' in navigator && !LOCAL) navigator.serviceWorker.register('sw.js');
+}
+// Sólo para probar en la computadora: la hoja de Google se imita en memoria.
+function cargar(src) {
+  return new Promise((ok, mal) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = mal; document.head.appendChild(s); });
+}
+async function vistaLocal() {
+  await cargar('../pruebas/fake-google.js');
+  await cargar('../pruebas/vista-local.js');
+  return window.prepararVistaLocal();
+}
+arrancar();
+</script>
+</body>
+</html>
