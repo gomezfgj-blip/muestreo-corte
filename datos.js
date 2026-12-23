@@ -65,6 +65,9 @@
       const u = e.usuario || {};
       Object.assign(caja, { actualizado: Math.max(sello(e.cajas[caja.id]), sello(caja)), inspectora: u.nombre || '', turno: u.turno || '' });
       resumir(e.ops[k(caja.op)], caja);
+      // La primera vez que se guarda; las cajas de la versión anterior toman su último cambio.
+      const antes = e.cajas[caja.id];
+      caja.creada = caja.creada || (antes && antes.actualizado) || ahora();
       e.cajas[caja.id] = copia(caja);
       e.pend.cajas[caja.id] = true;
       grabar();
@@ -192,7 +195,7 @@
     function nuevaRevision(id) {
       const c = e.cajas[id];
       const revision = 1 + cajasDe(c.op).filter(x => x.numero === c.numero).reduce((m, x) => Math.max(m, x.revision), 0);
-      return Object.assign(copia(c), { id: nuevoId(), revision, largo: {}, ancho: {}, defectos: {}, toques: [], observaciones: '', estado: 'en proceso' });
+      return Object.assign(copia(c), { id: nuevoId(), revision, creada: undefined, largo: {}, ancho: {}, defectos: {}, toques: [], observaciones: '', estado: 'en proceso' });
     }
 
     return {
