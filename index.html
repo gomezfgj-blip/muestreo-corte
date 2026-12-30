@@ -7,6 +7,7 @@
 <title>Muestreo de Corte</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icono-192.png">
+<link rel="stylesheet" href="ayudantes.css">
 <style>
   * { box-sizing: border-box; }
   body { margin: 0; font: 17px/1.35 Calibri, system-ui, sans-serif; background: #f2f2f2; color: #1d1d1d; }
@@ -38,14 +39,23 @@
   .rojo { background: #c00000; color: #fff; }
   .etiqueta { border-radius: 6px; padding: 2px 8px; font-weight: 700; }
   .grande { font-size: 22px; text-align: center; padding: 16px; }
+  #bAyud { min-height: 0; background: none; border: 0; padding: 0 0 0 6px; }
+  :root { --azul: #1F2A44; --azul2: #2f6fd0; --borde: #d9d9d9; --gris: #7f7f7f; --fondo: #f2f2f2; }
+  .ay-toca, .ay-globo button, .ay-acts button, .ay-sug button, .ay-cab button, .ay-pie button { min-height: 0; }
+  /* Al contar, los ayudantes se quedan chicos en una franja de abajo para no tapar los botones. */
+  body.capturando.con-ayudantes::after { content: ''; position: fixed; z-index: 5; left: 0; right: 0; bottom: 0; height: 66px; background: #fff; border-top: 1px solid var(--borde); }
+  body.capturando .ay { height: 62px; top: auto !important; bottom: 3px; }
+  body.capturando .ay[data-de=panda] { left: 8px !important; }
+  body.capturando .ay[data-de=zorro] { left: auto !important; right: 8px; }
 </style>
 </head>
 <body>
-<header><button data-accion="inicio" id="titulo">Muestreo de Corte</button><span id="estado"></span></header>
+<header><button data-accion="inicio" id="titulo">Muestreo de Corte</button><span><span id="estado"></span><button id="bAyud" aria-label="Mostrar u ocultar a los ayudantes">🐼🦊</button></span></header>
 <main id="vista"></main>
 
 <script src="logica.js"></script>
 <script src="datos.js"></script>
+<script src="preguntas.js"></script>
 <script>
 // Dirección /exec del Apps Script (se llena al instalar).
 const URL_HOJA = 'https://script.google.com/macros/s/AKfycbz9x3hrdpRqE3-EKYhGgXPwQpeatJamWSuYU5AJeWmZ4va3MLwBhwI__-qFh9638OUxbA/exec';
@@ -94,6 +104,7 @@ async function ponerAlDia(num) {
 function pantalla(html) {
   vista.innerHTML = (aviso ? '<div class="aviso">' + h(aviso) + '</div>' : '') + html;
   aviso = '';
+  document.body.classList.toggle('capturando', !!caja);
   pintarEstado();
   window.scrollTo(0, 0);
 }
@@ -308,6 +319,7 @@ const acciones = {
 function alSalir() { return datos.misOps().length ? inicio() : entrada(); }
 function decidir(estado) {
   caja.estado = estado;
+  if (window.AYUDANTES) AYUDANTES[estado === 'liberada' ? 'festejar' : 'paso']();
   grabarCaja(); verCaja(caja);
   $('#vivo .grande').scrollIntoView({ block: 'center' });
 }
@@ -335,6 +347,8 @@ document.addEventListener('change', async ev => {
   poner('ancho', m.ancho === null ? 'N/A' : m.ancho); poner('etiqueta', m.etiqueta);
 });
 
+window.contextoAyudante = () => ({ op: opActual ? datos.op(opActual) : null, caja });
+
 // ---------- arranque ----------
 async function arrancar() {
   let pedir = (u, o) => URL_HOJA ? fetch(u, o) : Promise.reject(new Error('sin hoja'));
@@ -360,5 +374,6 @@ async function vistaLocal() {
 }
 arrancar();
 </script>
+<script src="ayudantes.js"></script>
 </body>
 </html>

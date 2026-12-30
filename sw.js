@@ -2,7 +2,7 @@
 // Abre lo guardado y, si hay internet, baja la versión nueva para la próxima vez.
 // No toca los envíos a la hoja de Google (van a otra dirección).
 const CACHE = 'muestreo-corte';
-const ARCHIVOS = ['./', 'index.html', 'logica.js', 'datos.js', 'manifest.webmanifest', 'icono-192.png', 'icono-512.png'];
+const ARCHIVOS = ['./', 'index.html', 'logica.js', 'datos.js', 'preguntas.js', 'ayudantes.js', 'ayudantes.css', 'capas/panda-boca.webp', 'capas/panda-cabeza.webp', 'capas/panda-cuerpo.webp', 'capas/panda-mano.webp', 'capas/panda-parpados.webp', 'capas/zorro-boca.webp', 'capas/zorro-cabeza.webp', 'capas/zorro-cola.webp', 'capas/zorro-cuerpo.webp', 'capas/zorro-mano.webp', 'capas/zorro-parpados.webp', 'manifest.webmanifest', 'icono-192.png', 'icono-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ARCHIVOS)).then(() => self.skipWaiting()));
